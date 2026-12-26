@@ -44,12 +44,12 @@ _JOIN_TIME = 5.0
 
 
 def _new_loop() -> asyncio.AbstractEventLoop:
-    # Not what the policy says, which on Windows may be a loop that cannot start programs.
+    # On Windows a program may have asked for a loop by default that cannot start programs.
     loop: asyncio.AbstractEventLoop
     if sys.platform == "win32":
         loop = asyncio.ProactorEventLoop()
     else:
-        loop = asyncio.SelectorEventLoop()
+        loop = asyncio.new_event_loop()
     return loop
 
 

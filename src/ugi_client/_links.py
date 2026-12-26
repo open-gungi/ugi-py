@@ -62,6 +62,8 @@ class StreamLink:
             self._writer.write(data)
 
     def end_input(self) -> None:
+        if self._writer.is_closing():
+            return
         if self._writer.can_write_eof():
             with suppress(OSError):  # a socket may be gone already
                 self._writer.write_eof()

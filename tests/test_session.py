@@ -282,6 +282,31 @@ def test_a_broken_engine_is_told_to_quit_and_quoted() -> None:
     run(test)
 
 
+def test_messages_go_out_in_the_order_of_the_calls() -> None:
+    async def test() -> None:
+        async with Scripted() as engine:
+            engine.session.ping()
+            engine.session.search(SEARCH).stop()
+            engine.session.set_options({})
+            engine.session.close()
+            methods = [(await engine.read())["method"] for _ in range(5)]
+            assert methods == ["ping", "search", "stop", "setOptions", "quit"]
+
+    run(test)
+
+
+def test_the_input_of_the_engine_is_closed_at_once(programs: Programs) -> None:
+    """An engine that waits for that, and not for `quit`, ends by itself and is not killed."""
+
+    async def test() -> None:
+        command = (sys.executable, ENGINE, "waits-for-the-end-of-its-input")
+        async with await ugi_client.start(*command) as session:
+            await session.ping()
+
+    run(test)
+    assert programs.exit_codes() == [0]
+
+
 def test_a_forgotten_session_ends() -> None:
     async def test() -> None:
         async with Scripted() as engine:

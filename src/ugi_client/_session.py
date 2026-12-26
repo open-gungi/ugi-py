@@ -85,9 +85,9 @@ def connect(
 
 
 def _introduction(client: ClientInfo | None) -> InitializeParams:
-    return _checks.initialize_params(
-        {"versions": _VERSIONS, "client": client or {"name": "ugi-client for Python"}}
-    )
+    if client is None:
+        client = {"name": "ugi-client for Python"}
+    return _checks.initialize_params({"versions": _VERSIONS, "client": client})
 
 
 def _greet(link: Link, params: InitializeParams, timeout: float | None) -> asyncio.Task[Session]:

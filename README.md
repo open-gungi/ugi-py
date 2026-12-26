@@ -113,7 +113,7 @@ What is tested:
 - the conversations and values that all UGI libraries share (`spec/client/`), the conversations also
   through the blocking face;
 - the library against real programs that behave well or badly: `tests/test_programs.py`;
-- its checks of messages against the protocol's schema, with some ten thousand changed messages;
+- its checks of messages against the protocol's schema, with more than 20,000 changed messages;
 - the examples above.
 
 What was tested where: Linux (x86_64), with Python 3.11 to 3.14. **macOS and Windows have not been

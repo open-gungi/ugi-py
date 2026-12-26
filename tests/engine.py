@@ -105,7 +105,7 @@ def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
             send(id=id_, result={"stopped": runs})
             return None if runs else running
         case "quit":
-            if not behaviour.startswith("stubborn"):
+            if behaviour not in {"stubborn", "stubborn-nonsense", "waits-for-the-end-of-its-input"}:
                 sys.exit(0)
     return running
 
