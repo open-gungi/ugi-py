@@ -90,8 +90,10 @@ def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
                 time.sleep(0.3)
         case "ping" | "setOptions":
             if behaviour == "noisy":
+                # As bytes, because Windows would write each end of a line as two characters.
                 for _ in range(10):
-                    sys.stderr.write("m" * (MIB - 1) + "\n")
+                    sys.stderr.buffer.write(b"m" * (MIB - 1) + b"\n")
+                sys.stderr.flush()
             send(id=id_, result={})
         case "search":
             return id_ if search(behaviour, id_, params["limits"]) else None

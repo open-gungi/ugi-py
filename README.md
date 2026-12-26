@@ -100,7 +100,7 @@ with sync.start(*sys.argv[1:]) as session:
 
 ## Working on it
 
-    pip install --editable . --group dev
+    pip install --editable . --group dev      # with pip 25.1 or later
     pytest
     ruff check && ruff format --check && mypy
 
