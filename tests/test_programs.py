@@ -1,4 +1,4 @@
-"""The library with a real program: the tests P1 to P15 of `spec/client/client.md`."""
+"""The library with a real program: the tests P1 to P17 of `spec/client/client.md`."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from support import Programs
-    from ugi_client.types import EngineInfo
+    from ugi_client.types import EngineInfo, SearchParams
 
 CLOSING_LIMIT = 5.0
 
@@ -308,6 +308,60 @@ def test_p15_the_session_is_forgotten_blocking(behaviour: str) -> None:
         del session
         gc.collect()
         wait_until_gone(process)
+
+    within(10, test)
+
+
+def much() -> list[SearchParams]:
+    game = "a" * 10 * 1024
+    return [{**SEARCH, "game": game, "seed": seed} for seed in range(1, 201)]
+
+
+def test_p16_quit_overtakes_nothing() -> None:
+    async def test() -> None:
+        session = await engine("late-reader")
+        searches = [session.search(params) for params in much()]
+        assert await session.close() == 0
+        assert len(searches) == 200
+
+    run(test)
+
+
+def test_p16_quit_overtakes_nothing_blocking() -> None:
+    def test() -> None:
+        session = blocking_engine("late-reader")
+        searches = [session.search(params) for params in much()]
+        assert session.close() == 0
+        assert len(searches) == 200
+
+    within(10, test)
+
+
+def test_p17_the_engine_never_reads_again() -> None:
+    async def test() -> None:
+        session = await engine("deaf")
+        searches = [session.search(params) for params in much()]
+        begin = time.monotonic()
+        assert await session.close() is None
+        assert 1.9 <= time.monotonic() - begin <= CLOSING_LIMIT
+        wait_until_gone(pid(session), 1)
+        for search in searches:
+            with pytest.raises(SessionError) as raised:
+                await search.result()
+            assert raised.value.reason == "closed"
+
+    run(test)
+
+
+def test_p17_the_engine_never_reads_again_blocking() -> None:
+    def test() -> None:
+        session = blocking_engine("deaf")
+        searches = [session.search(params) for params in much()]
+        begin = time.monotonic()
+        assert session.close() is None
+        assert 1.9 <= time.monotonic() - begin <= CLOSING_LIMIT
+        wait_until_gone(pid(session), 1)
+        assert len(searches) == 200
 
     within(10, test)
 

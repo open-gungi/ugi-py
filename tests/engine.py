@@ -49,6 +49,15 @@ def sleep_forever() -> NoReturn:
         time.sleep(3600)
 
 
+def read_late() -> NoReturn:
+    """Read nothing for a while, and then all. The exit code says whether it was all in order."""
+    time.sleep(0.3)
+    read = [json.loads(line) for line in sys.stdin]
+    searches = [("search", seed) for seed in range(1, 201)]
+    got = [(message["method"], message.get("params", {}).get("seed")) for message in read]
+    sys.exit(0 if got == [*searches, ("quit", None)] else 1)
+
+
 def search(behaviour: str, id_: object, limits: dict[str, Any]) -> bool:
     """Begin a search. Says whether it goes on until it is stopped."""
     if behaviour == "flood":
@@ -83,6 +92,8 @@ def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
             send(id=id_, result=introduction())
             if behaviour == "deaf":
                 sleep_forever()
+            if behaviour == "late-reader":
+                read_late()
             if behaviour == "leave":
                 os._exit(4)
             if behaviour == "slow-reader":

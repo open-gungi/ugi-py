@@ -11,7 +11,7 @@ import json
 import socket
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from jsonschema import Draft202012Validator
 
@@ -42,6 +42,7 @@ class Engine:
         self.arrived: list[dict[str, Any]] = []
         self.taken = 0
         self.input_closed = False
+        self.reads = True
 
     async def open(self) -> None:
         self._reader, self._writer = await asyncio.open_connection(sock=self._end, limit=1 << 22)
@@ -61,6 +62,14 @@ class Engine:
         for start in range(0, len(data), pieces or len(data)):
             self._writer.write(data[start : start + (pieces or len(data))])
             await asyncio.sleep(0)
+
+    def read_on(self, reads: bool) -> None:
+        self.reads = reads
+        transport = cast("asyncio.Transport", self._writer.transport)
+        if reads:
+            transport.resume_reading()
+        else:
+            transport.pause_reading()
 
     def end_output(self) -> None:
         self._writer.write_eof()
@@ -157,6 +166,8 @@ class SyncProgram(Program):
     ) -> Awaitable[Any]:
         before = len(self._engine.arrived)
         call = self._begin(method, name, args, limit)
+        if not self._engine.reads:  # then no message can be there
+            return call
         # The threads may begin in any order. A call has begun if its message is there or it failed.
         await until(lambda: len(self._engine.arrived) > before or call.done(), method)
         return call
@@ -299,6 +310,12 @@ class Script:
         numbers = range(1, step["writeMany"] + 1)
         lines = [self._line(progress(f"${step['of']}", {"stats": {"nodes": n}})) for n in numbers]
         await self._engine.write(b"\n".join(lines) + b"\n")
+
+    async def _engineStopsReading(self, _: dict[str, Any]) -> None:  # noqa: N802
+        self._engine.read_on(False)
+
+    async def _engineReadsOn(self, _: dict[str, Any]) -> None:  # noqa: N802
+        self._engine.read_on(True)
 
     async def _engineEnds(self, _: dict[str, Any]) -> None:  # noqa: N802
         self._engine.end_output()
