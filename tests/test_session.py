@@ -20,7 +20,7 @@ from support import ENDLESS, ENGINE, POSITION, RULES, SEARCH, load, run, wait_un
 from ugi_client import CallTimeoutError, EngineError, SessionError, sync
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from support import Programs
@@ -134,8 +134,17 @@ def test_cancelling_the_wait_for_a_search_that_is_over_sends_nothing() -> None:
     run(test)
 
 
+@pytest.fixture
+def _ctrl_c_interrupts() -> Iterator[None]:
+    """Make sure of it: it is ignored in programs that a shell runs in the background."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
 @pytest.mark.parametrize("wait", [sync.Search.result, lambda search: list(search.progress)])
 @pytest.mark.skipif(sys.platform == "win32", reason="there are no such signals")
+@pytest.mark.usefixtures("_ctrl_c_interrupts")
 def test_ctrl_c_stops_the_search_of_a_blocking_program(
     wait: Callable[[sync.Search], object],
 ) -> None:
@@ -144,7 +153,7 @@ def test_ctrl_c_stops_the_search_of_a_blocking_program(
             signal.pthread_kill(threading.main_thread().ident or 0, signal.SIGINT)
 
     with sync.start(sys.executable, ENGINE, "good") as session:
-        search = session.search(ENDLESS)
+        search = session.search(ENDLESS, timeout=20)
         threading.Timer(1, interrupt).start()
         with pytest.raises(KeyboardInterrupt):
             wait(search)

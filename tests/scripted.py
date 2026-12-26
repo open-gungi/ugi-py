@@ -240,6 +240,8 @@ class Script:
         finally:
             await self._engine.close()
             await self._program.finish()
+            # Now every call ends, also those that the scenario did not wait for.
+            await asyncio.wait_for(asyncio.wait(self._calls.values()), PATIENCE)
             for call in self._calls.values():
                 call.exception()
 
