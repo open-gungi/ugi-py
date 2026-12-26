@@ -168,9 +168,12 @@ class Session:
 
         return Search(self, self._thread, self._thread.run(searching))
 
-    def close(self) -> None:
-        """End the session and wait for the end of the engine. May be called twice."""
-        self._thread.run(self._session.close)
+    def close(self) -> int | None:
+        """End the session and wait for the end of the engine. May be called twice.
+
+        The result is the exit code, or `None` if the engine had to be killed.
+        """
+        return self._thread.run(self._session.close)
 
     def __enter__(self) -> Self:
         return self

@@ -61,7 +61,7 @@ already. Both give a `Session`:
 | `info` | what the engine said of itself |
 | `ping()`, `set_options(options)`, `legal_moves(rules, position)` | give something to wait for |
 | `search(params)` | gives a `Search` at once: `result()`, `progress`, `stop(discard)`, `ponder_hit(clock)` |
-| `close()` | ends the session and the engine; `async with` does it for you |
+| `close()` | ends the session and the engine, whose exit code it gives; `async with` does it for you |
 
 - A message is in line to be sent as soon as the method returns, whether it is awaited or not.
 - Every call takes a `timeout` in seconds. A search whose time has passed is stopped.

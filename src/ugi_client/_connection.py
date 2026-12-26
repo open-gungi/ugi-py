@@ -157,16 +157,17 @@ class Connection:
         if call.progress is not None:
             self.stop(call, discard=True)
 
-    def close(self) -> asyncio.Future[None]:
-        """End the session. The future is done when the engine is gone."""
+    def close(self) -> asyncio.Future[int | None]:
+        """End the session. The future is done when the engine is gone, and has its exit code."""
         if self._over is None:
             self._end("closed", "the session has been closed")
             self._dismiss()
-        gone: asyncio.Future[None] = self._loop.create_future()
+        gone: asyncio.Future[int | None] = self._loop.create_future()
 
-        def tell(_: object) -> None:
+        def tell(life: asyncio.Task[int | None]) -> None:
             if not gone.done():
-                gone.set_result(None)
+                killed = life.cancelled() or life.exception() is not None
+                gone.set_result(None if killed else life.result())
 
         self._life.add_done_callback(tell)
         return gone
@@ -186,8 +187,11 @@ class Connection:
 
     # What comes in.
 
-    async def _live(self) -> None:
-        """Read until the engine is gone. If this task is cancelled, the engine is killed."""
+    async def _live(self) -> int | None:
+        """Read until the engine is gone, and give its exit code.
+
+        If this task is cancelled, the engine is killed.
+        """
         exit_code = None
         try:
             with suppress(OSError):  # a stream may end so as well
@@ -200,6 +204,7 @@ class Connection:
             how = "" if exit_code is None else f" with exit code {exit_code}"
             self._end("ended", f"the engine has ended{how}", exit_code)
             await self._link.kill()
+        return exit_code
 
     def _receive(self, data: bytes) -> None:
         # The lines are taken apart here because the readers of asyncio have a limit of their own,

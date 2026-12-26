@@ -306,15 +306,18 @@ def turn_or_end(value: dict[str, Any], where: str) -> None:
 
 DEFAULTS = {
     "boolean": boolean,
-    "integer": whole,
+    "integer": integer(),
     "number": number,
     "string": text,
     "choice": text,
 }
 
 
-def default_of_type(value: dict[str, Any], where: str) -> None:
+def fields_of_type(value: dict[str, Any], where: str) -> None:
     DEFAULTS.get(value["type"], setting)(value["default"], f"{where}.default")
+    if value["type"] == "integer":
+        for name in {"min", "max"} & value.keys():
+            integer()(value[name], f"{where}.{name}")
     if value["type"] == "choice" and "choices" not in value:
         raise ValueError(f"{where}: choices is missing")
 
@@ -327,7 +330,7 @@ OPTION = record(
         "max": number,
         "choices": list_of(text, least=1),
     },
-    default_of_type,
+    fields_of_type,
 )
 
 

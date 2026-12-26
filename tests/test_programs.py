@@ -1,4 +1,4 @@
-"""The library with a real program: the tests P1 to P14 of `spec/client/client.md`."""
+"""The library with a real program: the tests P1 to P15 of `spec/client/client.md`."""
 
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ def test_p6_the_engine_does_not_want_to_end(behaviour: str) -> None:
                 await session.search(ENDLESS).result()
             assert raised.value.reason == "broken"
         begin = time.monotonic()
-        await session.close()
+        assert await session.close() is None
         assert time.monotonic() - begin < CLOSING_LIMIT
         wait_until_gone(pid(session), 1)
 
@@ -269,8 +269,23 @@ def test_p13_the_engine_has_ended_unnoticed() -> None:
     run(test)
 
 
+def test_p14_the_engine_waits_for_the_end_of_its_input() -> None:
+    async def test() -> None:
+        session = await engine("waits-for-the-end-of-its-input")
+        assert await session.close() == 0
+
+    run(test)
+
+
+def test_p14_the_engine_waits_for_the_end_of_its_input_blocking() -> None:
+    def test() -> None:
+        assert blocking_engine("waits-for-the-end-of-its-input").close() == 0
+
+    within(10, test)
+
+
 @pytest.mark.parametrize("searching", [False, True])
-def test_p14_the_session_is_forgotten(searching: bool) -> None:
+def test_p15_the_session_is_forgotten(searching: bool) -> None:
     async def test() -> None:
         session = await engine("good")
         process = pid(session)
@@ -285,7 +300,7 @@ def test_p14_the_session_is_forgotten(searching: bool) -> None:
 
 
 @pytest.mark.parametrize("behaviour", ["good", "stubborn"])
-def test_p14_the_session_is_forgotten_blocking(behaviour: str) -> None:
+def test_p15_the_session_is_forgotten_blocking(behaviour: str) -> None:
     def test() -> None:
         session = blocking_engine(behaviour)
         process = pid(session)
@@ -306,7 +321,7 @@ def test_p14_the_session_is_forgotten_blocking(behaviour: str) -> None:
         "session = sync.start(*engine); session.search({endless}); raise SystemExit",
     ],
 )
-def test_p14_the_program_ends(behaviour: str, ending: str) -> None:
+def test_p15_the_program_ends(behaviour: str, ending: str) -> None:
     program = f"""
 import asyncio, sys
 from ugi_client import start, sync

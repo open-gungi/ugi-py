@@ -256,7 +256,11 @@ class Script:
     async def _call(self, step: dict[str, Any]) -> None:
         limit = step["timeoutMs"] / 1000 if "timeoutMs" in step else None
         args = self._filled(step.get("args", {}))
-        call = await self._program.call(step["call"], step["as"], args, limit)
+        try:
+            call = await self._program.call(step["call"], step["as"], args, limit)
+        except ValueError as error:  # a mistake of the program is told at once
+            call = asyncio.get_running_loop().create_future()
+            call.set_exception(error)
         self._calls[step["as"]] = asyncio.ensure_future(call)
 
     # What the engine reads and writes.
@@ -384,6 +388,8 @@ def reason(error: BaseException | None) -> str:
             return "timeout"
         case MessageTooLongError():
             return "tooLong"
+        case ValueError():
+            return "invalid"
     raise AssertionError(f"another kind of end: {error!r}")
 
 

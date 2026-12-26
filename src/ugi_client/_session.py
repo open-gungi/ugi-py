@@ -168,11 +168,12 @@ class Session:
         )
         return Search(self, self._connection, call, progress)
 
-    def close(self) -> asyncio.Future[None]:
+    def close(self) -> asyncio.Future[int | None]:
         """End the session and the engine. May be called twice.
 
-        Open calls fail at once. The engine gets two seconds to end by itself, then it is killed.
-        The end of the engine can be waited for, but need not be.
+        What was called before is still sent, but open calls fail at once. The engine gets two
+        seconds to end by itself, then it is killed. Its end can be waited for, but need not be.
+        The result is its exit code, or `None` if it was killed or is no program started here.
         """
         return self._connection.close()
 
