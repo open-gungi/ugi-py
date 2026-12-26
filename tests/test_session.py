@@ -8,6 +8,7 @@ import json
 import math
 import os
 import pickle
+import re
 import signal
 import socket
 import sys
@@ -18,8 +19,19 @@ from typing import TYPE_CHECKING, Any, Self
 import pytest
 
 import ugi_client
-from support import ENDLESS, ENGINE, POSITION, RULES, SEARCH, load, run, wait_until_gone, within
-from ugi_client import CallTimeoutError, EngineError, SessionError, sync
+from support import (
+    ENDLESS,
+    ENGINE,
+    POSITION,
+    RULES,
+    SEARCH,
+    load,
+    run,
+    wait_until,
+    wait_until_gone,
+    within,
+)
+from ugi_client import CallTimeoutError, EngineError, SessionError, _links, sync
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -467,23 +479,6 @@ def test_the_output_of_a_closing_engine_is_still_read() -> None:
     run(test)
 
 
-def test_a_program_of_the_engine_does_not_hold_up_the_end(tmp_path: Path) -> None:
-    """The engine starts another program, which holds its pipes open, and ends."""
-    done = tmp_path / "done"
-    child = "import os, sys, time\nwhile not os.path.exists(sys.argv[1]): time.sleep(0.05)"
-    program = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', *sys.argv[1:]])"
-
-    async def test() -> None:
-        with pytest.raises(SessionError) as raised:
-            await ugi_client.start(sys.executable, "-c", program, child, done)
-        assert (raised.value.reason, raised.value.exit_code) == ("ended", 0)
-
-    try:
-        run(test)
-    finally:
-        done.touch()
-
-
 def test_a_line_of_1_mib_may_end_in_two_characters() -> None:
     async def test() -> None:
         async with Scripted() as engine:
@@ -571,18 +566,57 @@ def test_the_thread_of_a_blocking_session_ends_with_it() -> None:
 
     within(10, test)
     gc.collect()
-    assert no_threads()
+    wait_until(no_threads, "the end of the thread")
 
 
 def no_threads() -> bool:
     return all(thread.name != "ugi-client" for thread in threading.enumerate())
 
 
+def test_a_blocking_start_that_fails_does_not_wait_for_the_engine(tmp_path: Path) -> None:
+    """The engine takes a second to end, and gets it."""
+    farewell = tmp_path / "farewell"
+
+    def test() -> None:
+        with pytest.raises(CallTimeoutError):
+            sync.start(sys.executable, ENGINE, "silent", farewell, timeout=1)
+        assert not farewell.exists()
+        wait_until(farewell.exists, "the engine to end by itself")
+        wait_until(no_threads, "the end of the thread")
+
+    within(10, test)
+
+
 def test_a_blocking_start_that_fails_leaves_nothing_behind(programs: Programs) -> None:
-    with pytest.raises(CallTimeoutError):
-        sync.start(sys.executable, "-c", "import time; time.sleep(60)", timeout=0.5)
-    assert no_threads()
-    assert None not in programs.exit_codes()
+    def test() -> None:
+        with pytest.raises(CallTimeoutError):
+            sync.start(sys.executable, ENGINE, "silent-stubborn", timeout=0.5)
+        wait_until_gone(programs.started[0].pid)
+        wait_until(no_threads, "the end of the thread")
+
+    within(10, test)
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        ("engine.bat", True),
+        ("C:\\engines\\Engine.CMD", True),
+        ("engine.bat.", True),
+        ("engine.cmd . .", True),
+        ("engine.exe", False),
+        ("engine.bat.exe", False),
+        ("combat", False),
+    ],
+)
+def test_batch_files(name: str, refused: bool) -> None:
+    async def test() -> None:
+        with pytest.raises(ValueError if refused else FileNotFoundError, match=re.escape(name)):
+            await ugi_client.start(name)
+
+    assert _links.is_batch_file(name) == refused
+    if sys.platform == "win32":
+        run(test)
 
 
 def test_errors_can_be_pickled() -> None:

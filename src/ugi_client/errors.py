@@ -36,7 +36,8 @@ class SessionError(UgiError):
 
     `reason` is `broken` if the engine broke the rules of the protocol, `ended` if it ended by
     itself, and `closed` if the program closed the session. `exit_code` is that of an engine that
-    ended by itself, if it is known.
+    has ended: `-9` for one that a signal 9 has ended, as in `subprocess`, and `None` for one that
+    this library had to kill or did not start.
     """
 
     def __init__(

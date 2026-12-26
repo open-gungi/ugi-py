@@ -14,9 +14,9 @@ if TYPE_CHECKING:
 
 _READ_SIZE = 1 << 20
 
-# Seconds for which the pipes of a program that has ended are still read. They close by themselves
-# unless the program has left behind another one that holds them open.
-_AFTER_EXIT = 1.0
+# Seconds for which the pipes of a program that has ended are still read, at most one. They close by
+# themselves unless the program has left behind another one that holds them open.
+_AFTER_EXIT = 0.5
 
 # Seconds that a killed program gets to disappear, so that nothing waits forever for one that is
 # stuck in the operating system.
@@ -77,6 +77,11 @@ class StreamLink:
         self._writer.transport.abort()
 
 
+def is_batch_file(program: str) -> bool:
+    """Say whether Windows would run this through a shell. It ignores dots and blanks at the end."""
+    return program.rstrip(". ").lower().endswith((".bat", ".cmd"))
+
+
 class ProcessLink(asyncio.SubprocessProtocol):
     """A program that was started here."""
 
@@ -102,7 +107,7 @@ class ProcessLink(asyncio.SubprocessProtocol):
         """Start a program from a list of arguments, never through a shell."""
         flags = 0
         if sys.platform == "win32":
-            if command[0].lower().endswith((".bat", ".cmd")):
+            if is_batch_file(command[0]):
                 raise ValueError(f"Windows would run {command[0]} through a shell")
             flags = subprocess.CREATE_NO_WINDOW
         try:

@@ -93,8 +93,12 @@ def runs(pid: int) -> bool:
         return True
 
 
-def wait_until_gone(pid: int, seconds: float = 5) -> None:
+def wait_until(happened: Callable[[], bool], what: str, seconds: float = 5) -> None:
     end = time.monotonic() + seconds
-    while runs(pid):
-        assert time.monotonic() < end, f"process {pid} still runs"
+    while not happened():
+        assert time.monotonic() < end, f"waited in vain for {what}"
         time.sleep(0.01)
+
+
+def wait_until_gone(pid: int, seconds: float = 5) -> None:
+    wait_until(lambda: not runs(pid), f"the end of process {pid}", seconds)

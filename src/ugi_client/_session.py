@@ -184,7 +184,8 @@ class Session:
 
         What was called before is still sent, but open calls fail at once. The engine gets two
         seconds to end by itself, then it is killed. Its end can be waited for, but need not be.
-        The result is its exit code, or `None` if it was killed or is no program started here.
+        The result is its exit code, `-9` if a signal 9 from elsewhere has ended it, and `None` if
+        this library had to kill it or did not start it.
         """
         return self._connection.close()
 

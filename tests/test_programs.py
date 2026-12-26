@@ -367,6 +367,54 @@ def test_p17_the_engine_never_reads_again_blocking() -> None:
     within(10, test)
 
 
+def test_p15_the_program_ends_behind_a_start_that_failed() -> None:
+    program = f"""
+from ugi_client import sync
+try:
+    engine = {[sys.executable, ENGINE, "silent-stubborn"]}
+    sync.start(*engine, timeout=1, stderr=lambda text: print(text, flush=True))
+except TimeoutError:
+    print("failed")
+"""
+    done = subprocess.run(
+        [sys.executable, "-W", "error", "-c", program],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    assert "failed" in done.stdout
+    assert done.stderr == ""
+    wait_until_gone(int(re.findall(r"\d+", done.stdout)[0]))
+
+
+def test_p18_a_crash_is_seen_though_a_child_holds_the_pipes() -> None:
+    async def test() -> None:
+        async with await engine("crash-with-a-child") as session:
+            begin = time.monotonic()
+            search = session.search(SEARCH)
+            assert [each["stats"]["nodes"] async for each in search.progress] == [1]
+            with pytest.raises(SessionError) as raised:
+                await search.result()
+            assert time.monotonic() - begin < 2
+            assert (raised.value.reason, raised.value.exit_code) == ("ended", 3)
+            assert await session.close() == 3
+
+    run(test)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there are no such signals")
+def test_p19_a_signal_from_elsewhere() -> None:
+    async def test() -> None:
+        session = await engine("signal")
+        with pytest.raises(SessionError) as raised:
+            await session.search(SEARCH).result()
+        assert (raised.value.reason, raised.value.exit_code) == ("ended", -9)
+        assert await session.close() == -9
+
+    run(test)
+
+
 class OwnError(Exception):
     """An error of the program."""
 

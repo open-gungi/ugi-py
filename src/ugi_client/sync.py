@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
-# Seconds to wait for the thread to end: more than an engine gets to end after `quit`.
+# Seconds that Python waits at its end for the thread: more than an engine gets after `quit`.
 _JOIN_TIME = 5.0
 
 
@@ -53,8 +53,13 @@ def _new_loop() -> asyncio.AbstractEventLoop:
     return loop
 
 
+def _join(thread: threading.Thread) -> None:
+    if thread is not threading.current_thread():
+        thread.join(_JOIN_TIME)
+
+
 class _LoopThread:
-    """A thread that runs an event loop until it is told to stop."""
+    """A thread that runs an event loop until it is told to stop and nothing runs in it."""
 
     def __init__(self) -> None:
         self._runner = asyncio.Runner(loop_factory=_new_loop)
@@ -63,10 +68,19 @@ class _LoopThread:
         # A daemon, because at its end Python waits for all others before it runs any clean-up.
         self._thread = threading.Thread(target=self._run, name="ugi-client", daemon=True)
         self._thread.start()
+        # So Python waits for it all the same, but later, when it has been told to stop.
+        weakref.finalize(self, _join, self._thread)
 
     def _run(self) -> None:
         with self._runner:
-            self._runner.run(self._stopped.wait())
+            self._runner.run(self._serve())
+
+    async def _serve(self) -> None:
+        await self._stopped.wait()
+        # An engine still gets its time to end. Nobody else waits for that.
+        rest = asyncio.all_tasks() - {asyncio.current_task()}
+        if rest:
+            await asyncio.wait(rest)
 
     def run(self, call: Callable[[], Awaitable[T]]) -> T:
         """Make a call in the loop, and wait for what comes of it."""
@@ -83,16 +97,10 @@ class _LoopThread:
             future.cancel()  # if the wait was interrupted, the call is given up
 
     def stop(self, session: _session.Session | None = None) -> None:
-        """Close the session, and end the thread."""
-
-        async def stopping() -> None:
-            if session is not None:
-                await session.close()
-            self._stopped.set()
-
-        asyncio.run_coroutine_threadsafe(stopping(), self._loop)
-        if threading.current_thread() is not self._thread:
-            self._thread.join(_JOIN_TIME)
+        """Close the session, and end the thread when the engine is gone. This does not wait."""
+        if session is not None:
+            self._loop.call_soon_threadsafe(session.close)
+        self._loop.call_soon_threadsafe(self._stopped.set)
 
 
 def start(
@@ -108,6 +116,9 @@ def start(
 
     `with start("./engine", "--quiet") as session:` ends it again. `stderr` is called in the
     session's own thread, and must not call the session.
+
+    If this fails after the engine was started, as by `timeout`, the engine still gets two seconds
+    to end by itself. That is not waited for here, but at the end of the program.
     """
     return _open(
         lambda: _session.start(
@@ -171,7 +182,8 @@ class Session:
     def close(self) -> int | None:
         """End the session and wait for the end of the engine. May be called twice.
 
-        The result is the exit code, or `None` if the engine had to be killed.
+        The result is the exit code, `-9` if a signal 9 from elsewhere has ended the engine, and
+        `None` if this library had to kill it.
         """
         return self._thread.run(self._session.close)
 

@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, NoReturn
 
 MIB = 1 << 20
@@ -26,6 +29,12 @@ def send(**message: object) -> None:
 
 def progress(search: object, nodes: int) -> dict[str, object]:
     return {"method": "progress", "params": {"search": search, "stats": {"nodes": nodes}}}
+
+
+def leave_a_child() -> None:
+    """Start a program that holds the pipes of this one for five seconds."""
+    command = [sys.executable, "-c", "import time; time.sleep(5)"]
+    subprocess.Popen(command, stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr)
 
 
 def introduction() -> dict[str, object]:
@@ -69,6 +78,11 @@ def search(behaviour: str, id_: object, limits: dict[str, Any]) -> bool:
         sys.stderr.write("out of luck\n")
         sys.stderr.flush()
         os._exit(3)
+    elif behaviour == "crash-with-a-child":
+        send(**progress(id_, 1))
+        os._exit(3)
+    elif behaviour == "signal" and sys.platform != "win32":
+        os.kill(os.getpid(), signal.SIGKILL)
     elif behaviour == "stubborn-nonsense":
         print("thinking...", flush=True)
         return True
@@ -89,6 +103,8 @@ def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
     params = request.get("params", {})
     match request["method"]:
         case "initialize":
+            if behaviour == "crash-with-a-child":
+                leave_a_child()
             send(id=id_, result=introduction())
             if behaviour == "deaf":
                 sleep_forever()
@@ -125,8 +141,23 @@ def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
     return running
 
 
+def say_nothing(farewell: str | None) -> None:
+    """Never answer. With `farewell`, end a second after the input, and make this file."""
+    print(os.getpid(), file=sys.stderr, flush=True)
+    sys.stdin.read()
+    if farewell is None:
+        sleep_forever()
+    time.sleep(1)
+    Path(farewell).touch()
+
+
 def main() -> None:
     behaviour = sys.argv[1]
+    if behaviour == "silent":
+        say_nothing(sys.argv[2])
+        return
+    if behaviour == "silent-stubborn":
+        say_nothing(None)
     sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     running: object = None
     for line in sys.stdin:
