@@ -1,0 +1,2 @@
+# spec/SHA256SUMS counts bytes, so no checkout may change the ends of lines.
+* text=auto eol=lf

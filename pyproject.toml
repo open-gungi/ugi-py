@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ugi-client"
+description = "Use Gungi engines that speak the Universal Gungi Interface (UGI)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []
+dynamic = ["version"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: AsyncIO",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Games/Entertainment :: Board Games",
+  "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+  "datamodel-code-generator==0.71.0",
+  "jsonschema>=4.20",
+  "mypy>=1.20",
+  "pytest>=8",
+  "ruff>=0.15",
+]
+
+[tool.hatch.version]
+path = "src/ugi_client/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ugi_client"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+filterwarnings = ["error"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+mypy_path = ["src", "tests"]
+files = ["src", "tests", "tools"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = "jsonschema.*"   # only for tests; it has no types of its own
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "A", "ANN", "ASYNC", "B", "C4", "D", "E", "F", "FURB", "I", "ISC", "N", "PERF", "PIE",
+  "PL", "PT", "PTH", "RET", "RUF", "SIM", "SLF", "TC", "TRY", "UP", "W",
+]
+ignore = [
+  "D105",    # what __aenter__ and its like do is known
+  "D107",    # the docstring of the class says it
+  "D203", "D213",   # each excludes the other of a pair
+  "PLR0913",  # most arguments are optional and go by name
+  "TRY003",  # an error may say what is wrong
+]
+
+[tool.ruff.lint.per-file-ignores]
+"src/ugi_client/types/*" = ["D", "E501", "N815"]   # generated: the names are the protocol's
+"tests/*" = ["ANN401", "D", "PLR0911", "PLR0912", "PLR2004", "SLF"]
