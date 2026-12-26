@@ -12,6 +12,7 @@ import signal
 import socket
 import sys
 import threading
+import tracemalloc
 from typing import TYPE_CHECKING, Any, Self
 
 import pytest
@@ -238,6 +239,35 @@ def test_progress_that_waits(sent: int, least: int, most: int) -> None:
             assert taken[-1] == sent
 
     run(test)
+
+
+def test_much_progress_that_waits() -> None:
+    """No more than 16 MiB of it, and it does not need much more than that, whatever it holds."""
+
+    async def test() -> None:
+        async with Scripted() as engine:
+            search = engine.session.search(SEARCH)
+            id_ = (await engine.read())["id"]
+            pad = "[" + "[]," * 340_000 + "0]"
+            size = 0
+            tracemalloc.start()
+            for nodes in range(1, 21):
+                params = {"search": id_, "stats": {"nodes": nodes}, "x-pad": "$"}
+                message = {"jsonrpc": "2.0", "method": "progress", "params": params}
+                line = json.dumps(message).replace('"$"', pad).encode()
+                size = len(line)
+                engine._writer.write(line + b"\n")
+                await engine._writer.drain()
+            engine.write(id=id_, result={"move": "done"})
+            await search.result()
+            held, _ = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            assert held < 24 << 20
+
+            taken = [progress["stats"]["nodes"] async for progress in search.progress]
+            assert taken == list(range(21 - (16 << 20) // size, 21))
+
+    run(test, 60)
 
 
 # Params (rule 3).

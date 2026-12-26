@@ -28,7 +28,10 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 MAX_BYTES = 1 << 20
-MAX_WAITING_PROGRESS = 256
+
+# How much progress waits for a program that does not take it.
+MAX_WAITING = 256
+MAX_WAITING_BYTES = 16 << 20
 
 # Seconds that the engine gets to end after `quit`, before it is killed.
 CLOSING_TIME = 2.0
@@ -43,17 +46,31 @@ _HALF = re.compile(r"\\u[dD][89a-fA-F]")
 
 
 class Progress:
-    """The progress of a search that the program has not taken yet. The oldest gives way."""
+    """The progress of a search that the program has not taken yet. The oldest gives way.
+
+    It waits as the lines that were read, which are taken apart again when their turn comes: as
+    objects they can need more than twenty times the memory, and most are never looked at.
+    """
 
     def __init__(self) -> None:
-        self._waiting: deque[ProgressParams] = deque(maxlen=MAX_WAITING_PROGRESS)
+        self._waiting: deque[bytes] = deque()
+        self._bytes = 0
         self._news = asyncio.Event()
         self._over = False
 
-    def add(self, progress: ProgressParams) -> None:
-        if not self._over:
-            self._waiting.append(progress)
-            self._news.set()
+    def add(self, line: bytes) -> None:
+        if self._over:
+            return
+        self._waiting.append(line)
+        self._bytes += len(line)
+        while len(self._waiting) > MAX_WAITING or self._bytes > MAX_WAITING_BYTES:
+            self._take()
+        self._news.set()
+
+    def _take(self) -> bytes:
+        line = self._waiting.popleft()
+        self._bytes -= len(line)
+        return line
 
     def end(self) -> None:
         self._over = True
@@ -66,7 +83,8 @@ class Progress:
                 return None
             self._news.clear()
             await self._news.wait()
-        return self._waiting.popleft()
+        progress: ProgressParams = json.loads(self._take())["params"]
+        return progress
 
 
 class Call(Generic[T]):
@@ -239,11 +257,11 @@ class Connection:
             self._break("a message of more than 1 MiB", line)
             return
         try:
-            self._read_message(_decode(line))
+            self._read_message(_decode(line), line)
         except (ValueError, RecursionError) as error:
             self._break(str(error), line)
 
-    def _read_message(self, message: object) -> None:
+    def _read_message(self, message: object, line: bytearray) -> None:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             raise ValueError("this is no message")
         if "id" in message:
@@ -253,7 +271,7 @@ class Connection:
             search = self._call(progress["search"])
             if search.progress is None:
                 raise ValueError("progress of something that is no search")
-            search.progress.add(progress)
+            search.progress.add(bytes(line))
         elif not isinstance(message.get("method"), str):
             raise ValueError("neither an answer nor a notification")
 
