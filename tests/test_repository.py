@@ -41,6 +41,17 @@ def test_the_types_are_fresh(tmp_path: Path) -> None:
     assert made.read_text("utf-8") == TYPES.read_text("utf-8")
 
 
+def test_the_links_of_the_readme_lead_somewhere_elsewhere_too() -> None:
+    """It is also the page of the package, beside which there are no files."""
+    readme = (ROOT / "README.md").read_text("utf-8")
+    links = re.findall(r"\]\(([^)]*)\)", readme)
+    assert links
+    for link in links:
+        assert link.startswith("https://github.com/open-gungi/"), link
+        name = link.removeprefix("https://github.com/open-gungi/ugi-py/blob/main/")
+        assert name == link or (ROOT / name).exists(), link
+
+
 @pytest.mark.parametrize("example", EXAMPLES, ids=["asyncio", "blocking"])
 def test_the_example(example: str, tmp_path: Path) -> None:
     program = tmp_path / "example.py"

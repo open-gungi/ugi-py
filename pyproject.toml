@@ -8,16 +8,32 @@ description = "Use Gungi engines that speak the Universal Gungi Interface (UGI)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "chessai" }]
+keywords = ["gungi", "ugi", "engine", "board game", "asyncio"]
 requires-python = ">=3.11"
 dependencies = []
 dynamic = ["version"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Framework :: AsyncIO",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Games/Entertainment :: Board Games",
   "Typing :: Typed",
 ]
+
+[project.urls]
+Repository = "https://github.com/open-gungi/ugi-py"
+Changelog = "https://github.com/open-gungi/ugi-py/blob/main/CHANGELOG.md"
+Issues = "https://github.com/open-gungi/ugi-py/issues"
+Protocol = "https://github.com/open-gungi/ugi"
 
 [dependency-groups]
 dev = [
