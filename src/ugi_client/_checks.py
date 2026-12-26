@@ -1,6 +1,6 @@
 """What messages may hold: the parts of `ugi.schema.json` that a client needs, as a table.
 
-A check takes a value and the name of its place, and raises `Misfit` if the value does not fit.
+A check takes a value and the name of its place, and raises `ValueError` if the value does not fit.
 Fields that the table does not know are left alone in what an engine sends, and refused in what the
 program sends (`closed`), unless their name begins with `x-`.
 """
@@ -37,12 +37,8 @@ Fields: TypeAlias = Mapping[str, Check]
 MAX_INTEGER = 2**53 - 1
 
 
-class Misfit(ValueError):  # noqa: N818 - to a program it is just a ValueError
-    """A value that the protocol does not allow."""
-
-
 def refuse(where: str, wanted: str, value: object) -> NoReturn:
-    raise Misfit(f"{where}: {wanted} expected, not {reprlib.repr(value)}")
+    raise ValueError(f"{where}: {wanted} expected, not {reprlib.repr(value)}")
 
 
 # Single values. In Python a bool is an int, in JSON it is not.
@@ -164,12 +160,12 @@ def record(
             refuse(where, "an object", value)
         for name in required:
             if name not in value:
-                raise Misfit(f"{where}: {name} is missing")
+                raise ValueError(f"{where}: {name} is missing")
         for name, each in value.items():
             if name in known:
                 known[name](each, f"{where}.{name}")
             elif closed and not (isinstance(name, str) and name.startswith("x-")):
-                raise Misfit(f"{where}: there is no field {name!r}")
+                raise ValueError(f"{where}: there is no field {name!r}")
         if also is not None:
             also(value, where)
 
@@ -182,9 +178,9 @@ def record(
 def any_limit(value: dict[str, Any], where: str) -> None:
     given = {"timeMs", "nodes", "depth", "clock", "infinite"} & value.keys()
     if not given:
-        raise Misfit(f"{where}: there is none")
+        raise ValueError(f"{where}: there is none")
     if "infinite" in given and (given != {"infinite"} or not value["infinite"]):
-        raise Misfit(f"{where}: infinite is true, and has no other limit beside it")
+        raise ValueError(f"{where}: infinite is true, and has no other limit beside it")
 
 
 COLOR = one_of("white", "black")
@@ -260,7 +256,7 @@ POSITION = record({"moves": list_of(text)}, {"start": START}, closed=True)
 
 def any_score(value: dict[str, Any], where: str) -> None:
     if not {"wdl", "cp", "mate"} & value.keys():
-        raise Misfit(f"{where}: there is none")
+        raise ValueError(f"{where}: there is none")
 
 
 SCORE = record(
@@ -303,9 +299,9 @@ STATUS = record({"over": boolean}, also=end_of_game)
 def turn_or_end(value: dict[str, Any], where: str) -> None:
     over = value["status"]["over"]
     if over and value["moves"]:
-        raise Misfit(f"{where}: the game is over, but there are moves")
+        raise ValueError(f"{where}: the game is over, but there are moves")
     if over == ("turn" in value):
-        raise Misfit(f"{where}: turn is there if the game is not over, and only then")
+        raise ValueError(f"{where}: turn is there if the game is not over, and only then")
 
 
 DEFAULTS = {
@@ -320,7 +316,7 @@ DEFAULTS = {
 def default_of_type(value: dict[str, Any], where: str) -> None:
     DEFAULTS.get(value["type"], setting)(value["default"], f"{where}.default")
     if value["type"] == "choice" and "choices" not in value:
-        raise Misfit(f"{where}: choices is missing")
+        raise ValueError(f"{where}: choices is missing")
 
 
 OPTION = record(
@@ -337,7 +333,7 @@ OPTION = record(
 
 def has_time_limit(value: dict[str, Any], where: str) -> None:
     if "timeMs" not in value["limits"]:
-        raise Misfit(f"{where}.limits: timeMs is missing")
+        raise ValueError(f"{where}.limits: timeMs is missing")
 
 
 # The code of each kind of error, and what its data has besides.
@@ -363,7 +359,7 @@ ERRORS = {
 def error_of_kind(value: dict[str, Any], where: str) -> None:
     code, data = ERRORS[value["data"]["kind"]]
     if value["code"] != code:
-        raise Misfit(f"{where}: the code of {value['data']['kind']} is {code}")
+        raise ValueError(f"{where}: the code of {value['data']['kind']} is {code}")
     data(value["data"], f"{where}.data")
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Callable, Coroutine
 
     from ugi_client.types import Position, Rules, SearchParams
@@ -58,6 +59,16 @@ def within(seconds: float, test: Callable[[], None]) -> None:
     if errors:
         raise errors[0]
     assert not thread.is_alive(), f"not done after {seconds} seconds"
+
+
+class Programs:
+    """The programs that the library has started. For them a test takes the fixture `programs`."""
+
+    def __init__(self) -> None:
+        self.started: list[subprocess.Popen[bytes]] = []
+
+    def exit_codes(self) -> list[int | None]:
+        return [program.returncode for program in self.started]
 
 
 def runs(pid: int) -> bool:

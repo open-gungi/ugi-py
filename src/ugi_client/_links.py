@@ -164,3 +164,5 @@ class ProcessLink(asyncio.SubprocessProtocol):
     def connection_lost(self, exc: Exception | None) -> None:
         """Learn that the program has ended and all its pipes are closed."""
         self._gone.set_result(self._transport.get_returncode())
+        # It may well belong to the owner of the session, whom nothing should keep any longer.
+        self._stderr = None

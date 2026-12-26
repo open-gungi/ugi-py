@@ -211,37 +211,38 @@ class Connection:
             self._read_line(line)
         self._unread += rest
         if len(self._unread) > MAX_BYTES + len(b"\r"):
-            self._break("a message is longer than 1 MiB", self._unread)
+            self._break("a message of more than 1 MiB", self._unread)
 
     def _read_line(self, line: bytearray) -> None:
         if not line or self._over is not None:
             return
+        if len(line) > MAX_BYTES:
+            self._break("a message of more than 1 MiB", line)
+            return
         try:
-            if len(line) > MAX_BYTES:
-                raise _checks.Misfit("a message is longer than 1 MiB")
             self._read_message(json.loads(line.decode(), parse_constant=_refuse_constant))
         except (ValueError, RecursionError) as error:
             self._break(str(error), line)
 
     def _read_message(self, message: object) -> None:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
-            raise _checks.Misfit("this is no message")
+            raise ValueError("this is no message")
         if "id" in message:
             self._read_answer(message)
         elif message.get("method") == "progress":
             progress = _checks.progress_params(message.get("params"))
             search = self._call(progress["search"])
             if search.progress is None:
-                raise _checks.Misfit("progress of something that is no search")
+                raise ValueError("progress of something that is no search")
             search.progress.add(progress)
         elif not isinstance(message.get("method"), str):
-            raise _checks.Misfit("neither an answer nor a notification")
+            raise ValueError("neither an answer nor a notification")
 
     def _read_answer(self, message: dict[str, object]) -> None:
         call = self._call(message["id"])
         self._greeted = True
         if ("result" in message) == ("error" in message):
-            raise _checks.Misfit("an answer has either a result or an error")
+            raise ValueError("an answer has either a result or an error")
         if "error" in message:
             error = EngineError(_checks.error(message["error"]))
             del self._calls[call.id]
@@ -255,7 +256,7 @@ class Connection:
         # To a dict, 1, 1.0 and True are the same.
         call = self._calls.get(id_) if type(id_) is int else None
         if call is None:
-            raise _checks.Misfit(f"there is no open request {id_!r}")
+            raise ValueError(f"there is no open request {id_!r}")
         return call
 
     # The end.
@@ -282,4 +283,4 @@ def _encode(message: object) -> bytes:
 
 
 def _refuse_constant(name: str) -> NoReturn:
-    raise _checks.Misfit(f"{name} is no JSON")
+    raise ValueError(f"{name} is no JSON")

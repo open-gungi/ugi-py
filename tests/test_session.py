@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
+import os
 import pickle
 import signal
 import socket
@@ -19,6 +21,9 @@ from ugi_client import CallTimeoutError, EngineError, SessionError, sync
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from support import Programs
 
 INFO = next(
     vector["value"]
@@ -37,7 +42,7 @@ class Scripted:
 
     async def __aenter__(self) -> Self:
         library_end, engine_end = socket.socketpair()
-        self._reader, self._writer = await asyncio.open_connection(sock=engine_end)
+        self._reader, self._writer = await asyncio.open_connection(sock=engine_end, limit=1 << 22)
         self.opening = ugi_client.connect(*await asyncio.open_connection(sock=library_end))
         if self._greet:
             self.write(id=(await self.read())["id"], result=INFO)
@@ -140,7 +145,7 @@ def test_ctrl_c_stops_the_search_of_a_blocking_program(
 
     with sync.start(sys.executable, ENGINE, "good") as session:
         search = session.search(ENDLESS)
-        threading.Timer(0.3, interrupt).start()
+        threading.Timer(1, interrupt).start()
         with pytest.raises(KeyboardInterrupt):
             wait(search)
         with pytest.raises(EngineError, match="cancelled"):
@@ -160,6 +165,19 @@ def test_cancelling_the_start_leaves_no_engine_behind() -> None:
             assert await engine.read() is None
 
     run(test)
+
+
+def test_cancelling_the_start_ends_the_program(programs: Programs) -> None:
+    async def test() -> None:
+        starting = ugi_client.start(sys.executable, ENGINE, "stubborn")
+        await asyncio.sleep(0)
+        assert programs.exit_codes() == [None]
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+
+    run(test)
+    assert programs.exit_codes() != [None]
 
 
 # Progress (rule 6).
@@ -215,6 +233,20 @@ def test_private_extensions_are_sent() -> None:
         async with Scripted() as engine:
             engine.session.search({**SEARCH, "x-later": [None]})  # type: ignore[typeddict-unknown-key]
             assert (await engine.read())["params"] == {**SEARCH, "x-later": [None]}
+
+    run(test)
+
+
+def test_letters_of_several_bytes_are_sent_as_they_are() -> None:
+    """As escapes they would be six bytes each, and too much for one message."""
+
+    async def test() -> None:
+        async with Scripted() as engine:
+            call = engine.session.set_options({"book": "é" * 400_000})
+            message = await engine.read()
+            assert message["params"]["options"]["book"] == "é" * 400_000
+            engine.write(id=message["id"], result={})
+            await call
 
     run(test)
 
@@ -275,17 +307,34 @@ def test_the_output_of_a_closing_engine_is_still_read() -> None:
     run(test)
 
 
-def test_a_program_of_the_engine_does_not_hold_up_the_end() -> None:
+def test_a_program_of_the_engine_does_not_hold_up_the_end(tmp_path: Path) -> None:
     """The engine starts another program, which holds its pipes open, and ends."""
-    child = "import time; time.sleep(4)"
-    program = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}])"
+    done = tmp_path / "done"
+    child = "import os, sys, time\nwhile not os.path.exists(sys.argv[1]): time.sleep(0.05)"
+    program = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', *sys.argv[1:]])"
 
     async def test() -> None:
         with pytest.raises(SessionError) as raised:
-            await ugi_client.start(sys.executable, "-c", program)
+            await ugi_client.start(sys.executable, "-c", program, child, done)
         assert (raised.value.reason, raised.value.exit_code) == ("ended", 0)
 
-    run(test, 3.5)
+    try:
+        run(test)
+    finally:
+        done.touch()
+
+
+def test_a_line_of_1_mib_may_end_in_two_characters() -> None:
+    async def test() -> None:
+        async with Scripted() as engine:
+            call = engine.session.ping()
+            start = b'{"jsonrpc":"2.0","id":%d,"result":{},"x":"' % (await engine.read())["id"]
+            engine._writer.write(start + b"a" * ((1 << 20) - len(start) - 2) + b'"}\r')
+            await asyncio.sleep(0.05)
+            engine._writer.write(b"\n")
+            await call
+
+    run(test)
 
 
 # The rest.
@@ -315,30 +364,50 @@ def test_a_faulty_reader_of_standard_error_does_no_harm(caplog: pytest.LogCaptur
     caplog.clear()
 
 
-def test_the_blocking_session_cannot_be_called_from_its_own_thread() -> None:
-    sessions: list[sync.Session] = []
-    errors: list[str] = []
+class Owner:
+    """A program that is told what the engine writes to standard error, and knows the session."""
 
-    def call(_: str) -> None:
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+        self.session = sync.start(sys.executable, ENGINE, "noisy", stderr=self.call)
+
+    def call(self, _: str) -> None:
         try:
-            sessions[0].ping()
+            self.session.ping()
         except RuntimeError as error:
-            errors.append(str(error))
+            self.errors.append(str(error))
 
+
+def test_the_blocking_session_cannot_be_called_from_its_own_thread() -> None:
     def test() -> None:
-        with sync.start(sys.executable, ENGINE, "noisy", stderr=call) as session:
-            sessions.append(session)
-            session.ping()
+        owner = Owner()
+        owner.session.ping()
+        owner.session.close()
+        assert "cannot wait" in owner.errors[0]
 
     within(10, test)
-    assert errors
 
 
-def test_a_blocking_start_that_fails_leaves_nothing_behind() -> None:
-    threads = threading.active_count()
+def test_the_thread_of_a_blocking_session_ends_with_it() -> None:
+    def test() -> None:
+        owner = Owner()
+        assert not no_threads()
+        owner.session.close()
+
+    within(10, test)
+    gc.collect()
+    assert no_threads()
+
+
+def no_threads() -> bool:
+    return all(thread.name != "ugi-client" for thread in threading.enumerate())
+
+
+def test_a_blocking_start_that_fails_leaves_nothing_behind(programs: Programs) -> None:
     with pytest.raises(CallTimeoutError):
         sync.start(sys.executable, "-c", "import time; time.sleep(60)", timeout=0.5)
-    assert threading.active_count() == threads
+    assert no_threads()
+    assert None not in programs.exit_codes()
 
 
 def test_errors_can_be_pickled() -> None:
@@ -349,14 +418,14 @@ def test_errors_can_be_pickled() -> None:
     assert (ended.reason, str(ended), ended.exit_code) == ("ended", "gone", 3)
 
 
-def test_the_directory_and_the_environment_are_passed_on(tmp_path: Any) -> None:
+def test_the_directory_and_the_environment_are_passed_on(tmp_path: Path) -> None:
     program = "import os; print(os.getcwd(), os.environ['UGI_TEST'], flush=True)"
 
+    env = {**os.environ, "UGI_TEST": "ever so"}
+
     async def test() -> None:
-        with pytest.raises(SessionError, match="ever so"):
-            await ugi_client.start(
-                sys.executable, "-c", program, cwd=tmp_path, env={"UGI_TEST": "ever so"}
-            )
+        with pytest.raises(SessionError, match=f"{tmp_path.name} ever so"):
+            await ugi_client.start(sys.executable, "-c", program, cwd=tmp_path, env=env)
 
     run(test)
 

@@ -127,6 +127,6 @@ def test_the_checks_agree_with_the_schema(name: str) -> None:
 def accepts(check: Callable[[object], object], value: object) -> bool:
     try:
         check(value)
-    except _checks.Misfit:
+    except ValueError:
         return False
     return True

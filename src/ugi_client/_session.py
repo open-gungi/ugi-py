@@ -109,7 +109,7 @@ def _greet(link: Link, params: InitializeParams, timeout: float | None) -> async
 def _read_info(value: object) -> InitializeResult:
     info = _checks.initialize_result(value)
     if info["version"] not in _VERSIONS:
-        raise _checks.Misfit(f"version {info['version']!r} was not offered")
+        raise ValueError(f"version {info['version']!r} was not offered")
     return info
 
 

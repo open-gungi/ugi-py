@@ -20,6 +20,7 @@ from ugi_client import Session, SessionError, start, sync
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from support import Programs
     from ugi_client.types import EngineInfo
 
 CLOSING_LIMIT = 5.0
@@ -40,29 +41,7 @@ def pid(session: Session | sync.Session) -> int:
     return int(info["version"])
 
 
-class Exit:
-    """Learns the exit codes of the programs that the library starts."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self._programs: list[subprocess.Popen[bytes]] = []
-        original = subprocess.Popen.__init__
-
-        def init(program: subprocess.Popen[bytes], *args: object, **options: object) -> None:
-            self._programs.append(program)
-            original(program, *args, **options)  # type: ignore[call-overload]
-
-        monkeypatch.setattr(subprocess.Popen, "__init__", init)
-
-    def codes(self) -> list[int | None]:
-        return [program.returncode for program in self._programs]
-
-
-@pytest.fixture
-def exits(monkeypatch: pytest.MonkeyPatch) -> Exit:
-    return Exit(monkeypatch)
-
-
-def test_p1_from_start_to_end(exits: Exit) -> None:
+def test_p1_from_start_to_end(programs: Programs) -> None:
     async def test() -> None:
         async with await engine("good") as session:
             search = session.search(SEARCH)
@@ -77,10 +56,10 @@ def test_p1_from_start_to_end(exits: Exit) -> None:
         wait_until_gone(pid(session))
 
     run(test)
-    assert exits.codes() == [0]
+    assert programs.exit_codes() == [0]
 
 
-def test_p1_from_start_to_end_blocking(exits: Exit) -> None:
+def test_p1_from_start_to_end_blocking(programs: Programs) -> None:
     def test() -> None:
         with blocking_engine("good") as session:
             search = session.search(SEARCH)
@@ -95,7 +74,7 @@ def test_p1_from_start_to_end_blocking(exits: Exit) -> None:
         wait_until_gone(pid(session))
 
     within(10, test)
-    assert exits.codes() == [0]
+    assert programs.exit_codes() == [0]
 
 
 @pytest.mark.parametrize("wanted", [True, False])
@@ -266,17 +245,17 @@ def test_p11_the_engine_reads_nothing() -> None:
     run(test)
 
 
-def test_p12_two_at_once(exits: Exit) -> None:
+def test_p12_two_at_once(programs: Programs) -> None:
     async def test() -> None:
         first, second = await asyncio.gather(engine("good"), engine("good"))
         async with second:
             await first.close()
-            assert sorted(exits.codes(), key=str) == [0, None]
+            assert sorted(programs.exit_codes(), key=str) == [0, None]
             assert await second.ping() == {}
             assert (await second.search(SEARCH).result())["move"] == "P*e3"
 
     run(test)
-    assert exits.codes() == [0, 0]
+    assert programs.exit_codes() == [0, 0]
 
 
 def test_p13_the_engine_has_ended_unnoticed() -> None:
@@ -347,4 +326,4 @@ async def main():
         check=True,
     )
     assert done.stderr == ""
-    wait_until_gone(int(re.findall(r"\d+", done.stdout)[0]), 2)
+    wait_until_gone(int(re.findall(r"\d+", done.stdout)[0]))

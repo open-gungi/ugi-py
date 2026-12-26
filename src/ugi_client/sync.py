@@ -57,21 +57,16 @@ class _LoopThread:
     """A thread that runs an event loop until it is told to stop."""
 
     def __init__(self) -> None:
-        self._started = threading.Event()
+        self._runner = asyncio.Runner(loop_factory=_new_loop)
+        self._loop = self._runner.get_loop()
+        self._stopped = asyncio.Event()
         # A daemon, because at its end Python waits for all others before it runs any clean-up.
         self._thread = threading.Thread(target=self._run, name="ugi-client", daemon=True)
         self._thread.start()
-        self._started.wait()
 
     def _run(self) -> None:
-        with asyncio.Runner(loop_factory=_new_loop) as runner:
-            runner.run(self._serve())
-
-    async def _serve(self) -> None:
-        self._loop = asyncio.get_running_loop()
-        self._stopped = asyncio.Event()
-        self._started.set()
-        await self._stopped.wait()
+        with self._runner:
+            self._runner.run(self._stopped.wait())
 
     def run(self, call: Callable[[], Awaitable[T]]) -> T:
         """Make a call in the loop, and wait for what comes of it."""
