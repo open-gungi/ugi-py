@@ -1,0 +1,128 @@
+# ugi-client
+
+Use Gungi engines from Python. An engine that speaks the [Universal Gungi Interface](spec/ugi.md)
+(UGI) is a program that is asked for moves; this library starts it, asks it and stops it. It knows
+nothing of the rules of Gungi itself.
+
+This is a draft, version 0.1, like the protocol: both may still change. The name is not final, and
+the package is not published yet.
+
+- Python 3.11 or later, and nothing else.
+- Built on asyncio, with a [blocking face](#without-asyncio) for scripts and notebooks.
+- Typed throughout. Params and results are plain dicts, with types from the protocol's schema.
+
+## Adding it
+
+From a copy of this repository:
+
+    pip install .
+
+With nix, `packages.default` of the flake is the library for the Python of its nixpkgs.
+
+## Example
+
+Run it with an engine: `python example.py ./engine`
+
+```python
+import asyncio
+import sys
+
+from ugi_client import EngineError, start
+from ugi_client.types import Position, Rules
+
+
+async def main() -> None:
+    rules: Rules = {"format": "advanced", "ruleset": "ligungi-0.26"}
+    position: Position = {"moves": ["M*e1", "M*e9"]}
+
+    async with await start(*sys.argv[1:], timeout=60) as session:
+        print("This is", session.info["engine"]["name"])
+
+        search = session.search({"rules": rules, "position": position, "limits": {"timeMs": 2000}})
+        async for progress in search.progress:
+            print("...", progress.get("stats"))
+        try:
+            result = await search.result()
+            print("It plays", result["move"])
+        except EngineError as error:
+            print("It does not want to:", error)
+
+
+asyncio.run(main())
+```
+
+## What there is
+
+`start(program, *args)` runs an engine, and `connect(reader, writer)` uses streams that are open
+already. Both give a `Session`:
+
+| | |
+|---|---|
+| `info` | what the engine said of itself |
+| `ping()`, `set_options(options)`, `legal_moves(rules, position)` | give something to wait for |
+| `search(params)` | gives a `Search` at once: `result()`, `progress`, `stop(discard)`, `ponder_hit(clock)` |
+| `close()` | ends the session and the engine; `async with` does it for you |
+
+- A message is in line to be sent as soon as the method returns, whether it is awaited or not.
+- Every call takes a `timeout` in seconds. A search whose time has passed is stopped.
+- A task that is cancelled while it waits for a search, for its result or its progress, stops it.
+- An `EngineError` is the engine's answer to one call, with its `kind`, `code`, `message` and `data`.
+  A `SessionError` says that the session is over and why: `broken`, `ended` or `closed`.
+  `CallTimeoutError` and `MessageTooLongError` concern one call. All are `UgiError`s.
+- What does not fit the protocol, such as `{"timeMs": 2000.0}`, is a `ValueError` and is not sent.
+- The engine's standard error is thrown away unless `start` is told where to put it, as in
+  `stderr=sys.stderr.write`.
+
+`parse_move`, `format_move`, `parse_board` and `format_board` turn the notation of the protocol into
+values and back: `parse_move("e3e4x")` is `BoardMove(from_="e3", to="e4", action="capture")`.
+
+## Without asyncio
+
+`ugi_client.sync` has the same methods, but they block. They may be called from several threads.
+
+```python
+import sys
+
+from ugi_client import sync
+
+with sync.start(*sys.argv[1:]) as session:
+    search = session.search(
+        {
+            "rules": {"format": "advanced", "ruleset": "ligungi-0.26"},
+            "position": {"moves": ["M*e1", "M*e9"]},
+            "limits": {"infinite": True},
+        }
+    )
+    print("So far:", next(search.progress).get("lines"))
+    search.stop()
+    print("It plays", search.result()["move"])
+```
+
+## Working on it
+
+    pip install --editable . --group dev
+    pytest
+    ruff check && ruff format --check && mypy
+
+or, with nix, `nix develop` and `nix flake check`. `tools/generate_types.py` makes
+`src/ugi_client/types/` from the schema in `spec/`, as does `nix run .#generate`. `spec/` is a copy
+of the protocol and is not edited here.
+
+What is tested:
+
+- the conversations and values that all UGI libraries share (`spec/client/`), the conversations also
+  through the blocking face;
+- the library against real programs that behave well or badly: `tests/test_programs.py`;
+- its checks of messages against the protocol's schema, with some ten thousand changed messages;
+- the examples above.
+
+What was tested where: Linux (x86_64), with Python 3.11 to 3.14. **macOS and Windows have not been
+tried yet.** The code for them is written and type-checked, and the tests are meant to run there.
+
+On Windows, `start` needs the proactor event loop, asyncio's default there; `ugi_client.sync` brings
+its own. Batch files (`.bat`, `.cmd`) are refused, because Windows runs them through a shell; name the
+program that they start.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

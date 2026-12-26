@@ -1,0 +1,123 @@
+"""A small engine for the tests, started as a real program. Its first argument says how it behaves.
+
+It knows nothing of Gungi: it always finds the same move.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from typing import Any, NoReturn
+
+MIB = 1 << 20
+RESULT = {
+    "move": "P*e3",
+    "lines": [{"moves": ["P*e3", "P*e7"], "score": {"wdl": [0.5, 0.2, 0.3]}}],
+    "stats": {"nodes": 830, "timeMs": 90},
+}
+
+
+def send(**message: object) -> None:
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+    sys.stdout.flush()
+
+
+def progress(search: object, nodes: int) -> dict[str, object]:
+    return {"method": "progress", "params": {"search": search, "stats": {"nodes": nodes}}}
+
+
+def introduction() -> dict[str, object]:
+    return {
+        "version": "0.1",
+        # The tests need the process, to see it end, and the arguments.
+        "engine": {
+            "name": "Test",
+            "version": str(os.getpid()),
+            "author": json.dumps(sys.argv[2:]),
+        },
+        "rules": [{"format": "advanced", "ruleset": "ligungi-0.26"}],
+        "limits": ["timeMs"],
+        "features": [],
+        "options": [],
+    }
+
+
+def sleep_forever() -> NoReturn:
+    while True:
+        time.sleep(3600)
+
+
+def search(behaviour: str, id_: object, limits: dict[str, Any]) -> bool:
+    """Begin a search. Says whether it goes on until it is stopped."""
+    if behaviour == "flood":
+        one = json.dumps({"jsonrpc": "2.0", **progress(id_, 0)}) + "\n"
+        zero = '"nodes": 0'
+        sys.stdout.write("".join(one.replace(zero, f'"nodes": {n}') for n in range(1, 20_001)))
+    elif behaviour == "crash":
+        send(**progress(id_, 1))
+        sys.stderr.write("out of luck\n")
+        sys.stderr.flush()
+        os._exit(3)
+    elif behaviour == "stubborn-nonsense":
+        print("thinking...", flush=True)
+        return True
+    else:
+        for nodes in (100, 200, 300):
+            send(**progress(id_, nodes))
+    if "infinite" in limits:
+        return True
+    send(id=id_, result=RESULT)
+    if behaviour == "last-words":
+        os._exit(0)
+    return False
+
+
+def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
+    """Deal with one message, and give back the id of the search that runs, if any."""
+    id_ = request.get("id")
+    params = request.get("params", {})
+    match request["method"]:
+        case "initialize":
+            send(id=id_, result=introduction())
+            if behaviour == "deaf":
+                sleep_forever()
+            if behaviour == "leave":
+                os._exit(4)
+            if behaviour == "slow-reader":
+                send(method="x-noise", params={"text": "a" * (MIB - 100)})
+                time.sleep(0.3)
+        case "ping" | "setOptions":
+            if behaviour == "noisy":
+                for _ in range(10):
+                    sys.stderr.write("m" * (MIB - 1) + "\n")
+            send(id=id_, result={})
+        case "search":
+            return id_ if search(behaviour, id_, params["limits"]) else None
+        case "stop":
+            runs = running is not None and running == params["search"]
+            if runs and params.get("discard"):
+                cancelled = {"code": 8, "message": "stopped", "data": {"kind": "cancelled"}}
+                send(id=running, error=cancelled)
+            elif runs:
+                send(id=running, result=RESULT)
+            send(id=id_, result={"stopped": runs})
+            return None if runs else running
+        case "quit":
+            if not behaviour.startswith("stubborn"):
+                sys.exit(0)
+    return running
+
+
+def main() -> None:
+    behaviour = sys.argv[1]
+    sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    running: object = None
+    for line in sys.stdin:
+        running = answer(behaviour, json.loads(line), running)
+    if behaviour.startswith("stubborn"):
+        sleep_forever()
+
+
+main()
