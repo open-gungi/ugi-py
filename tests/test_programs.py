@@ -1,4 +1,4 @@
-"""The library with a real program: the tests P1 to P17 of `spec/client/client.md`."""
+"""The library with a real program: the tests P1 to P20 of `spec/client/client.md`."""
 
 from __future__ import annotations
 
@@ -10,12 +10,13 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 import pytest
 
 from support import ENDLESS, ENGINE, RULES, SEARCH, run, wait_until_gone, within
-from ugi_client import Session, SessionError, start, sync
+from ugi_client import EngineError, Session, SessionError, start, sync
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -364,6 +365,56 @@ def test_p17_the_engine_never_reads_again_blocking() -> None:
         assert len(searches) == 200
 
     within(10, test)
+
+
+class OwnError(Exception):
+    """An error of the program."""
+
+
+@pytest.mark.parametrize("by_error", [False, True])
+def test_p20_leaving_the_block_of_a_search(by_error: bool) -> None:
+    async def test() -> None:
+        async with await engine("good") as session:
+            with suppress(OwnError):
+                async with session.search(ENDLESS) as search:
+                    async for _ in search.progress:
+                        if by_error:
+                            raise OwnError
+                        break
+            assert (await session.search(SEARCH).result())["move"] == "P*e3"
+            with pytest.raises(EngineError, match="cancelled"):
+                await search.result()
+
+    run(test)
+
+
+@pytest.mark.parametrize("by_error", [False, True])
+def test_p20_leaving_the_block_of_a_search_blocking(by_error: bool) -> None:
+    def test() -> None:
+        with blocking_engine("good") as session:
+            with suppress(OwnError), session.search(ENDLESS) as search:
+                for _ in search.progress:
+                    if by_error:
+                        raise OwnError
+                    break
+            assert session.search(SEARCH).result()["move"] == "P*e3"
+            with pytest.raises(EngineError, match="cancelled"):
+                search.result()
+
+    within(10, test)
+
+
+def test_p20_without_a_block_the_search_goes_on() -> None:
+    """The README says so."""
+
+    async def test() -> None:
+        async with await engine("good") as session:
+            async for _ in session.search(ENDLESS).progress:
+                break
+            with pytest.raises(EngineError, match="busy"):
+                await session.search(SEARCH).result()
+
+    run(test)
 
 
 @pytest.mark.parametrize("behaviour", ["good", "stubborn"])

@@ -190,14 +190,29 @@ class Session:
 class Search:
     """A search. Made by `Session.search`.
 
-    If the wait for its result or for progress is interrupted, as by Ctrl+C, the search is given
-    up: the engine is told to stop it and to discard what it has found.
+    `with session.search(params) as search:` stops it if it still runs when the block is left, be
+    it by `break`, `return` or an error. Without a block it goes on, also when nobody looks at it
+    any more, and the engine answers the next one with `busy`.
+
+    If the wait for the result or for progress is interrupted, as by Ctrl+C, that stops the search
+    too. In both cases the engine is told to discard what it has found.
     """
 
     def __init__(self, session: Session, thread: _LoopThread, search: _session.Search) -> None:
         self._session = session  # it must not go away while there is a search
         self._thread = thread
         self._search = search
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._thread.run(lambda: self._search.__aexit__(kind, error, traceback))
 
     def result(self) -> SearchResult:
         """Wait for the move to play."""

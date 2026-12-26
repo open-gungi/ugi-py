@@ -209,8 +209,12 @@ class Session:
 class Search:
     """A search. Made by `Session.search`.
 
-    A task that is cancelled while it waits for the result or for progress gives up the search:
-    the engine is told to stop it and to discard what it has found.
+    `async with session.search(params) as search:` stops it if it still runs when the block is
+    left, be it by `break`, `return` or an error. Without a block it goes on, also when nobody
+    looks at it any more, and the engine answers the next one with `busy`.
+
+    A task that is cancelled while it waits for the result or for progress stops the search too.
+    In both cases the engine is told to discard what it has found.
     """
 
     def __init__(
@@ -220,6 +224,18 @@ class Search:
         self._connection = connection
         self._call = call
         self._progress = progress
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        # There is no need to wait: the next search goes out behind this, and finds the engine free.
+        self._connection.give_up(self._call)
 
     async def result(self) -> SearchResult:
         """Wait for the move to play."""

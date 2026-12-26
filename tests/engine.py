@@ -106,6 +106,8 @@ def answer(behaviour: str, request: dict[str, Any], running: object) -> object:
                     sys.stderr.buffer.write(b"m" * (MIB - 1) + b"\n")
                 sys.stderr.flush()
             send(id=id_, result={})
+        case "search" if running is not None:
+            send(id=id_, error={"code": 7, "message": "one at a time", "data": {"kind": "busy"}})
         case "search":
             return id_ if search(behaviour, id_, params["limits"]) else None
         case "stop":

@@ -108,6 +108,18 @@ def test_cancelling_a_task_stops_its_search(wait: Callable[[ugi_client.Search], 
     run(test)
 
 
+def test_leaving_the_block_of_a_search_that_is_over_sends_nothing() -> None:
+    async def test() -> None:
+        async with Scripted() as engine:
+            async with engine.session.search(SEARCH) as search:
+                engine.write(id=(await engine.read())["id"], result={"move": "done"})
+                await search.result()
+            engine.session.ping()
+            assert (await engine.read())["method"] == "ping"
+
+    run(test)
+
+
 def test_cancelling_another_call_drops_its_answer() -> None:
     async def test() -> None:
         async with Scripted() as engine:
