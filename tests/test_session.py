@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import json
+import math
 import os
 import pickle
 import signal
@@ -59,6 +60,10 @@ class Scripted:
 
     def write(self, **message: object) -> None:
         self._writer.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+
+    def write_text(self, id_: object, result: str) -> None:
+        """Write an answer whose result stands in the line exactly so."""
+        self._writer.write(f'{{"jsonrpc":"2.0","id":{id_},"result":{result}}}\n'.encode())
 
     def progress(self, search: object, nodes: int) -> None:
         self.write(method="progress", params={"search": search, "stats": {"nodes": nodes}})
@@ -176,6 +181,17 @@ def test_cancelling_the_start_leaves_no_engine_behind() -> None:
     run(test)
 
 
+def test_a_client_that_cannot_be_named_leaves_no_engine_behind(programs: Programs) -> None:
+    """Its name is good for the schema, but no letter."""
+
+    async def test() -> None:
+        with pytest.raises(ValueError, match="surrogates not allowed"):
+            await ugi_client.start(sys.executable, ENGINE, "good", client={"name": "\ud800"})
+        await asyncio.to_thread(wait_until_gone, programs.started[0].pid)
+
+    run(test)
+
+
 def test_cancelling_the_start_ends_the_program(programs: Programs) -> None:
     async def test() -> None:
         starting = ugi_client.start(sys.executable, ENGINE, "stubborn")
@@ -215,6 +231,14 @@ def test_progress_that_waits(sent: int, least: int, most: int) -> None:
 # Params (rule 3).
 
 
+def nested(levels: int) -> list[Any]:
+    """Make a list of that many levels. In the params of a message it has two above it."""
+    value: list[Any] = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
 @pytest.mark.parametrize(
     ("change", "complaint"),
     [
@@ -223,10 +247,14 @@ def test_progress_that_waits(sent: int, least: int, most: int) -> None:
         ({"limits": {"time_ms": 1}}, "there is no field 'time_ms'"),
         ({"limits": {}}, "SearchParams.limits: there is none"),
         ({"game": None}, "SearchParams.game: a text expected, not None"),
-        ({"x-later": float("nan")}, "not JSON compliant"),
+        ({"game": "\ud800"}, "surrogates not allowed"),
+        ({"x-later": math.nan}, "a number that a double can hold expected, not nan"),
+        ({"x-later": [10**400]}, "a number that a double can hold"),
+        ({"x-later": {1: 2}}, "a text expected, not 1"),
+        ({"x-later": nested(99)}, "more than 100 levels"),
     ],
 )
-def test_what_does_not_fit_is_not_sent(change: dict[str, Any], complaint: str) -> None:
+def test_params_that_do_not_fit_are_not_sent(change: dict[str, Any], complaint: str) -> None:
     async def test() -> None:
         async with Scripted() as engine:
             with pytest.raises(ValueError, match=complaint):
@@ -237,11 +265,12 @@ def test_what_does_not_fit_is_not_sent(change: dict[str, Any], complaint: str) -
     run(test)
 
 
-def test_private_extensions_are_sent() -> None:
+@pytest.mark.parametrize("value", [None, [{"a": 1e300}], nested(98), 2**60])
+def test_private_extensions_are_sent(value: object) -> None:
     async def test() -> None:
         async with Scripted() as engine:
-            engine.session.search({**SEARCH, "x-later": [None]})  # type: ignore[typeddict-unknown-key]
-            assert (await engine.read())["params"] == {**SEARCH, "x-later": [None]}
+            engine.session.search({**SEARCH, "x-later": value})  # type: ignore[typeddict-unknown-key]
+            assert (await engine.read())["params"] == {**SEARCH, "x-later": value}
 
     run(test)
 
@@ -260,6 +289,65 @@ def test_letters_of_several_bytes_are_sent_as_they_are() -> None:
     run(test)
 
 
+# What is read (rule 9).
+
+
+HALVES = [
+    r"\ud800",
+    r"\uDFFF",
+    r"\\\udbff",  # a backslash, and then half of a letter
+    r"\ude00\ud83d",
+    r"\ud83d\\ude00",  # what follows is a backslash and text
+    r"\ud83d\ud83d\ude00",
+    r"\ud83d\ude00\ude00",
+]
+WHOLES = [
+    r"\ud83d\ude00",
+    r"\uD83D\uDE00\ud83d\ude00",
+    r"\\ud800",
+    r"\\\\ud800\u0041",
+    r"\\\ud83d\ude00",
+]
+
+
+@pytest.mark.parametrize("text", [*HALVES, *WHOLES])
+@pytest.mark.parametrize(
+    "place", ['{"later": "%s"}', '{"later": {"%s": 1}}', '{"a": "%s", "a": 1}']
+)
+def test_half_of_a_letter_ends_the_session(text: str, place: str) -> None:
+    async def test() -> None:
+        async with Scripted() as engine:
+            call = engine.session.ping()
+            engine.write_text((await engine.read())["id"], place % text)
+            if text in WHOLES:
+                await call
+            else:
+                with pytest.raises(SessionError, match="half of a surrogate pair"):
+                    await call
+
+    run(test)
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999", "9" * 400])
+@pytest.mark.parametrize(
+    "option",
+    [
+        '{"name": "a", "type": "number", "default": %s}',
+        '{"name": "a", "type": "number", "default": 1, "max": %s}',
+        '{"name": "a", "type": "later", "default": %s}',
+    ],
+)
+def test_a_number_that_is_too_large_ends_the_session(number: str, option: str) -> None:
+    async def test() -> None:
+        async with Scripted(greet=False) as engine:
+            info = json.dumps({**INFO, "options": ["$"]}).replace('"$"', option % number)
+            engine.write_text((await engine.read())["id"], info)
+            with pytest.raises(SessionError, match="a number that a double can hold"):
+                await engine.opening
+
+    run(test)
+
+
 # The end (rules 1, 4, 9 and 12).
 
 
@@ -271,6 +359,27 @@ def test_nothing_but_initialize_is_sent_before_its_answer() -> None:
             with pytest.raises(SessionError):
                 await engine.opening
             assert await engine.read() is None
+
+    run(test)
+
+
+def test_after_the_end_the_error_of_the_session_comes_first() -> None:
+    """The shared scenario has the search and the options."""
+
+    async def test() -> None:
+        async with Scripted() as engine:
+            search = engine.session.search(SEARCH)
+            engine.session.close()
+            nowhere: Any = {"moves": None}
+            for call in (
+                engine.session.ping(timeout=math.nan),
+                engine.session.legal_moves(RULES, nowhere),
+                engine.session.set_options(nowhere["moves"]),
+                search.stop(discard=1),  # type: ignore[arg-type]
+                search.ponder_hit(nowhere),
+            ):
+                with pytest.raises(SessionError):
+                    await call
 
     run(test)
 
@@ -347,6 +456,21 @@ def test_a_line_of_1_mib_may_end_in_two_characters() -> None:
 
 
 # The rest.
+
+
+def test_nan_is_no_time_limit() -> None:
+    """In the heap of the event loop it would do harm, as it is neither before nor after."""
+
+    async def test() -> None:
+        async with Scripted() as engine:
+            with pytest.raises(ValueError, match="NaN"):
+                engine.session.ping(timeout=math.nan)
+            engine.session.ping(timeout=math.inf)
+            assert (await engine.read())["method"] == "ping"
+            with pytest.raises(ValueError, match="NaN"):
+                ugi_client.start("no-such-engine", timeout=math.nan)
+
+    run(test)
 
 
 def test_a_time_limit_is_a_timeout_error() -> None:

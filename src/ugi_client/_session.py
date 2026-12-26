@@ -63,6 +63,7 @@ def start(
     the protocol that this library knows, `CallTimeoutError` or `SessionError`.
     """
     params = _introduction(client)
+    _checks.time_limit(timeout)
     command = [os.fspath(part) for part in (program, *args)]
     directory = None if cwd is None else os.fspath(cwd)
 
@@ -81,7 +82,9 @@ def connect(
     timeout: float | None = None,
 ) -> asyncio.Task[Session]:
     """Greet an engine at the other end of streams that are open already. See `start`."""
-    return _greet(StreamLink(reader, writer), _introduction(client), timeout)
+    params = _introduction(client)
+    _checks.time_limit(timeout)
+    return _greet(StreamLink(reader, writer), params, timeout)
 
 
 def _introduction(client: ClientInfo | None) -> InitializeParams:
@@ -92,7 +95,11 @@ def _introduction(client: ClientInfo | None) -> InitializeParams:
 
 def _greet(link: Link, params: InitializeParams, timeout: float | None) -> asyncio.Task[Session]:
     connection = Connection(link)
-    call = connection.request("initialize", params, _read_info, timeout=timeout)
+    try:
+        call = connection.request("initialize", lambda: params, _read_info, timeout=timeout)
+    except ValueError:
+        connection.close()
+        raise
 
     async def opening() -> Session:
         return Session(connection, await call.result)
@@ -142,18 +149,22 @@ class Session:
         self, options: Mapping[str, bool | float | str], *, timeout: float | None = None
     ) -> asyncio.Future[SetOptionsResult]:
         """Set options of the engine: all of them or, if it refuses one, none."""
-        params = _checks.set_options_params({"options": dict(options)})
         return self._connection.request(
-            "setOptions", params, _checks.set_options_result, timeout=timeout
+            "setOptions",
+            lambda: _checks.set_options_params({"options": dict(options)}),
+            _checks.set_options_result,
+            timeout=timeout,
         ).result
 
     def legal_moves(
         self, rules: Rules, position: Position, *, timeout: float | None = None
     ) -> asyncio.Future[LegalMovesResult]:
         """Ask for the legal moves, who is to move, and whether the game is over."""
-        params = _checks.legal_moves_params({"rules": rules, "position": position})
         return self._connection.request(
-            "legalMoves", params, _checks.legal_moves_result, timeout=timeout
+            "legalMoves",
+            lambda: _checks.legal_moves_params({"rules": rules, "position": position}),
+            _checks.legal_moves_result,
+            timeout=timeout,
         ).result
 
     def search(self, params: SearchParams, *, timeout: float | None = None) -> Search:
@@ -161,7 +172,7 @@ class Session:
         progress = Progress()
         call = self._connection.request(
             "search",
-            _checks.search_params(params),
+            lambda: _checks.search_params(params),
             _checks.search_result,
             timeout=timeout,
             progress=progress,
@@ -246,7 +257,7 @@ class Search:
             params["clock"] = clock
         return self._connection.request(
             "ponderHit",
-            _checks.ponder_hit_params(params),
+            lambda: _checks.ponder_hit_params(params),
             _checks.ponder_hit_result,
             timeout=timeout,
         ).result

@@ -1,5 +1,6 @@
 """What messages may hold: the parts of `ugi.schema.json` that a client needs, as a table.
 
+What the text of the protocol asks of numbers and levels, which a schema cannot say, is here too.
 A check takes a value and the name of its place, and raises `ValueError` if the value does not fit.
 Fields that the table does not know are left alone in what an engine sends, and refused in what the
 program sends (`closed`), unless their name begins with `x-`.
@@ -7,7 +8,9 @@ program sends (`closed`), unless their name begins with `x-`.
 
 from __future__ import annotations
 
+import math
 import reprlib
+import sys
 from collections.abc import Callable, Mapping
 from typing import Any, NoReturn, TypeAlias, TypeVar, cast
 
@@ -35,6 +38,7 @@ Check: TypeAlias = Callable[[object, str], None]
 Fields: TypeAlias = Mapping[str, Check]
 
 MAX_INTEGER = 2**53 - 1
+MAX_LEVELS = 100
 
 
 def refuse(where: str, wanted: str, value: object) -> NoReturn:
@@ -80,6 +84,8 @@ def boolean(value: object, where: str) -> None:
 def number(value: object, where: str) -> None:
     if not isinstance(value, int | float) or isinstance(value, bool):
         refuse(where, "a number", value)
+    if not abs(value) <= sys.float_info.max:
+        refuse(where, "a number that a double can hold", value)
 
 
 def chance(value: object, where: str) -> None:
@@ -115,6 +121,15 @@ def ident(value: object, where: str) -> None:
 def setting(value: object, where: str) -> None:
     if not isinstance(value, bool | int | float | str):
         refuse(where, "a boolean, a number or a text", value)
+    if not isinstance(value, bool | str):
+        number(value, where)
+
+
+def option(value: object, where: str) -> None:
+    """Check the value of an option that the program sets. Of its type the engine knows more."""
+    setting(value, where)
+    if isinstance(value, int) and not isinstance(value, bool):
+        integer()(value, where)
 
 
 # Lists and objects.
@@ -173,6 +188,26 @@ def record(
 
 
 # What the program sends.
+
+
+def sendable(value: object, where: str, levels: int = MAX_LEVELS) -> None:
+    """Check what a message may not have in any place, so also where the program adds fields."""
+    if isinstance(value, dict | list | tuple):
+        if not levels:
+            raise ValueError(f"{where}: more than {MAX_LEVELS} levels")
+        if isinstance(value, dict):
+            for name in value:
+                text(name, where)
+            value = value.values()
+        for each in value:
+            sendable(each, where, levels - 1)
+    elif isinstance(value, int | float) and not isinstance(value, bool):
+        number(value, where)
+
+
+def time_limit(seconds: float | None) -> None:
+    if seconds is not None and math.isnan(seconds):
+        raise ValueError("a time limit is a number of seconds, not NaN")
 
 
 def any_limit(value: dict[str, Any], where: str) -> None:
@@ -389,7 +424,7 @@ initialize_params = typed(
     ),
 )
 set_options_params = typed(
-    SetOptionsParams, record({"options": table_of(text, setting)}, closed=True)
+    SetOptionsParams, record({"options": table_of(text, option)}, closed=True)
 )
 legal_moves_params = typed(
     LegalMovesParams, record({"rules": RULES, "position": POSITION}, closed=True)

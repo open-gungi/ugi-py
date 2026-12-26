@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import socket
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
@@ -370,12 +371,14 @@ class Script:
 
     def _line(self, message: object) -> bytes:
         text = json.dumps(self._filled(message), ensure_ascii=False, separators=(",", ":"))
-        return text.encode()
+        return re.sub(r'"\$number ([^"]*)"', r"\1", text).encode()
 
     def _filled(self, value: Any) -> Any:
         match value:
             case {"$repeat": [text, times]}:
                 return text * times
+            case {"$number": text}:
+                return f"$number {text}"  # see `_line`
             case dict():
                 return {name: self._filled(each) for name, each in value.items()}
             case list():

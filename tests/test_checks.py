@@ -36,6 +36,15 @@ def params_of(message: str) -> dict[str, Any]:
     return params
 
 
+def with_limits(params: dict[str, Any]) -> dict[str, Any]:
+    """Add what the schema cannot say (rule 3 of the libraries): no integer beyond 2^53 - 1."""
+    options = params["properties"]["options"]
+    integers = {"if": {"type": "integer"}, "then": DEFINITIONS["Id"]}
+    limited = {"allOf": [options["additionalProperties"], integers]}
+    properties = {"options": {**options, "additionalProperties": limited}}
+    return {**params, "properties": properties}
+
+
 PAIRS: dict[str, tuple[Callable[[object], object], dict[str, Any]]] = {
     "InitializeResult": (_checks.initialize_result, DEFINITIONS["InitializeResult"]),
     "PingResult": (_checks.ping_result, DEFINITIONS["PingResult"]),
@@ -46,7 +55,7 @@ PAIRS: dict[str, tuple[Callable[[object], object], dict[str, Any]]] = {
     "Progress": (_checks.progress_params, params_of("ProgressNotification")),
     "SearchParams": (_checks.search_params, params_of("SearchRequest")),
     "LegalMovesParams": (_checks.legal_moves_params, params_of("LegalMovesRequest")),
-    "SetOptionsParams": (_checks.set_options_params, params_of("SetOptionsRequest")),
+    "SetOptionsParams": (_checks.set_options_params, with_limits(params_of("SetOptionsRequest"))),
     "PonderHitParams": (_checks.ponder_hit_params, params_of("PonderHitRequest")),
     "StopParams": (_checks.stop_params, params_of("StopRequest")),
 }

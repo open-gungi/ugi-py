@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import re
 from collections import deque
 from contextlib import suppress
 from functools import partial
@@ -33,6 +34,12 @@ MAX_WAITING_PROGRESS = 256
 CLOSING_TIME = 2.0
 
 _QUOTED_BYTES = 200
+
+# Python reads half of a surrogate pair without a word, and stumbles over it when it is printed.
+# In a line that is UTF-8 it can only stand as an escape. It is what is left when the whole pairs
+# are taken out, and the backslashes that stand for themselves.
+_WHOLE = re.compile(r"\\\\|\\u[dD][89abAB]..\\u[dD][c-fC-F]..")
+_HALF = re.compile(r"\\u[dD][89a-fA-F]")
 
 
 class Progress:
@@ -114,21 +121,28 @@ class Connection:
     def request(
         self,
         method: str,
-        params: object,
+        params: Callable[[], object] | None,
         read: Callable[[object], T],
         *,
         timeout: float | None = None,
         progress: Progress | None = None,
     ) -> Call[T]:
-        """Put a request in line. `read` checks its result and gives it its type."""
+        """Put a request in line.
+
+        `params` makes and checks its params, and is only asked while the session is open: after
+        that, its end is all there is to say. `read` checks the result and gives it its type.
+        """
         call = Call(next(self._ids), read, progress)
-        message = {"jsonrpc": "2.0", "id": call.id, "method": method}
-        if params is not None:
-            message["params"] = params
-        line = _encode(message)
         if self._over is not None:
             call.fail(self._over())
-        elif len(line) > MAX_BYTES:
+            return call
+        _checks.time_limit(timeout)
+        message = {"jsonrpc": "2.0", "id": call.id, "method": method}
+        if params is not None:
+            message["params"] = params()
+        _checks.sendable(message, method)
+        line = _encode(message)
+        if len(line) > MAX_BYTES:
             call.fail(MessageTooLongError(f"{method}: {len(line)} bytes, at most {MAX_BYTES} go"))
         else:
             self._calls[call.id] = call
@@ -144,7 +158,7 @@ class Connection:
         if discard is not None:
             params["discard"] = discard
         return self.request(
-            "stop", _checks.stop_params(params), _checks.stop_result, timeout=timeout
+            "stop", lambda: _checks.stop_params(params), _checks.stop_result, timeout=timeout
         )
 
     def give_up(self, search: Call[Any]) -> None:
@@ -225,7 +239,7 @@ class Connection:
             self._break("a message of more than 1 MiB", line)
             return
         try:
-            self._read_message(json.loads(line.decode(), parse_constant=_refuse_constant))
+            self._read_message(_decode(line))
         except (ValueError, RecursionError) as error:
             self._break(str(error), line)
 
@@ -285,6 +299,14 @@ class Connection:
 def _encode(message: object) -> bytes:
     text = json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     return text.encode()
+
+
+def _decode(line: bytearray) -> object:
+    text = line.decode()
+    message: object = json.loads(text, parse_constant=_refuse_constant)
+    if _HALF.search(_WHOLE.sub("", text)):
+        raise ValueError("half of a surrogate pair")
+    return message
 
 
 def _refuse_constant(name: str) -> NoReturn:
