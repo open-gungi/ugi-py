@@ -117,6 +117,7 @@
       checks = forEachSystem (
         pkgs:
         {
+          build = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
           format = check pkgs "format" [ pkgs.nixfmt pkgs.ruff ] ''
             ruff format --check
             nixfmt --check flake.nix
@@ -136,11 +137,10 @@
             sha256sum --check SHA256SUMS
           '';
         }
-        # Each of these builds the library and runs all tests.
+        # Each of these builds the library and runs all tests, as `build` does.
         // lib.mapAttrs (_: library pkgs) {
           python311 = pkgs.python311;
           python312 = pkgs.python312;
-          python313 = pkgs.python313;
           python314 = pkgs.python314;
         }
       );
